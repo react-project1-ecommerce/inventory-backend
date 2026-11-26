@@ -5,6 +5,27 @@ import Supplier from "../models/supplierModel.js";
 import Product from "../models/productModel.js";
 import StockHistory from "../models/stockHistoryModel.js";
 
+import InventoryBatch from "../models/inventoryBatchModel.js";
+import BatchCounter from "../models/batchCounterModel.js";
+
+// Automatic batch-number generation
+
+const generateBatchNumber = async (session) => {
+  const counter = await BatchCounter.findOneAndUpdate(
+    { _id: "inventoryBatch" },
+    { $inc: { sequence: 1 } },
+    {
+      new: true,
+      upsert: true,
+      setDefaultsOnInsert: true,
+      session,
+    }
+  );
+
+  return `BATCH-${String(counter.sequence).padStart(3, "0")}`;
+};
+
+
 // Create Purchase – save a new purchase with Pending status, without increasing stock.
 
 export const createPurchase = async (req, res) => {
@@ -143,7 +164,7 @@ export const updatePurchaseStatus = async (req, res) => {
       });
     }
 
-    // Cancel Purchase
+ 
  // Cancel Purchase
 if (status === "Cancelled") {
   const updatedPurchase = await Purchase.findOneAndUpdate(
@@ -220,6 +241,26 @@ if (status === "Cancelled") {
           product.quantity = newQuantity;
 
           await product.save({ session });
+
+          // Create an Inventory batch i.e each product is allocated a unique batch number whenever a purchase is marked as recieved
+          
+
+const batchNumber = await generateBatchNumber(session);
+
+await InventoryBatch.create(
+  [
+    {
+      batchNumber,
+      product: product._id,
+      purchase: purchase._id,
+      quantityReceived: item.quantity,
+      remainingQuantity: item.quantity,
+      purchasePrice: item.purchasePrice,
+    },
+  ],
+  { session }
+);
+
 
           await StockHistory.create(
             [

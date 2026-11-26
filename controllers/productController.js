@@ -1,8 +1,15 @@
+import mongoose from "mongoose";
 import Product from "../models/productModel.js";
 import StockHistory from "../models/stockHistoryModel.js";
 
+import InventoryBatch from "../models/inventoryBatchModel.js";
+import BatchCounter from "../models/batchCounterModel.js";
+
+// Create Product
 // Create Product
 export const createProduct = async (req, res) => {
+  const session = await mongoose.startSession();
+
   try {
     const {
       name,
@@ -10,12 +17,29 @@ export const createProduct = async (req, res) => {
       category,
       quantity,
       price,
+      purchasePrice,
       supplier,
       department,
       description,
     } = req.body;
 
-    const productExists = await Product.findOne({ sku });  
+    const initialQuantity = Number(quantity || 0);
+
+    // Validate purchase price when initial stock is added
+    if (
+      initialQuantity > 0 &&
+      (purchasePrice === "" ||
+        purchasePrice === undefined ||
+        purchasePrice === null ||
+        Number(purchasePrice) < 0 ||
+        !Number.isFinite(Number(purchasePrice)))
+    ) {
+      return res.status(400).json({
+        message: "A valid purchase price is required for initial stock",
+      });
+    }
+
+    const productExists = await Product.findOne({ sku });
 
     if (productExists) {
       return res.status(400).json({
@@ -23,25 +47,72 @@ export const createProduct = async (req, res) => {
       });
     }
 
-    const product = await Product.create({
-      name,
-      sku,
-      category,
-      quantity,
-      price,
-      supplier,
-      department,
-      description,
+    let createdProduct;
+
+    //MongoDB transaction is used, so either both the product and opening batch are saved or neither will be saved
+
+    await session.withTransaction(async () => {
+
+      // Create Product
+      const [product] = await Product.create(
+        [
+          {
+            name,
+            sku,
+            category,
+            quantity: initialQuantity,
+            price,
+            supplier,
+            department,
+            description,
+          },
+        ],
+        { session }
+      );
+
+      createdProduct = product;
+
+      // Create Opening Batch if initial stock is greater than zero
+      if (initialQuantity > 0) {
+
+        const counter = await BatchCounter.findOneAndUpdate(
+          { _id: "inventoryBatch" },
+          { $inc: { sequence: 1 } },
+          {
+            new: true,
+            upsert: true,
+            setDefaultsOnInsert: true,
+            session,
+          }
+        );
+
+        const batchNumber = `BATCH-${String(counter.sequence).padStart(3, "0")}`;
+
+        await InventoryBatch.create(
+          [
+            {
+              batchNumber,
+              product: product._id,
+              quantityReceived: initialQuantity,
+              remainingQuantity: initialQuantity,
+              purchasePrice: Number(purchasePrice),
+            },
+          ],
+          { session }
+        );
+      }
     });
 
-    res.status(201).json(product);
+    res.status(201).json(createdProduct);
 
   } catch (error) {
 
     res.status(500).json({
       message: error.message,
     });
-    
+
+  } finally {
+    await session.endSession();
   }
 };
 
