@@ -208,8 +208,16 @@ export const deleteProduct = async (req, res) => {
  // Record Stock In / Stock Out
 
 export const updateStock = async (req, res) => {
+  const session = await mongoose.startSession();
+
   try {
-    const { productId, movementType, quantity, reason } = req.body;
+    const {
+      productId,
+      movementType,
+      quantity,
+      purchasePrice,
+      reason,
+    } = req.body;
 
     const stockQuantity = Number(quantity);
 
@@ -237,50 +245,165 @@ export const updateStock = async (req, res) => {
       });
     }
 
-    const product = await Product.findById(productId);
-
-    if (!product) {
-      return res.status(404).json({
-        message: "Product not found",
+    // Validate Purchase Price for Stock In
+    if (
+      movementType === "in" &&
+      (
+        purchasePrice === "" ||
+        purchasePrice === undefined ||
+        purchasePrice === null ||
+        !Number.isFinite(Number(purchasePrice)) ||
+        Number(purchasePrice) <= 0
+      )
+    ) {
+      return res.status(400).json({
+        message: "A valid purchase price greater than zero is required",
       });
     }
 
-    const previousQuantity = product.quantity;
-    let newQuantity;
+    let updatedProduct;
 
-    if (movementType === "in") {
-      newQuantity = previousQuantity + stockQuantity;
-    } else {
-      if (previousQuantity < stockQuantity) {
-        return res.status(400).json({
-          message: "Insufficient stock available",
-        });
+    await session.withTransaction(async () => {
+
+      const product = await Product.findById(productId).session(session);
+
+      if (!product) {
+        const error = new Error("Product not found");
+        error.statusCode = 404;
+        throw error;
       }
 
-      newQuantity = previousQuantity - stockQuantity;
-    }
+      const previousQuantity = product.quantity;
+      let newQuantity;
 
-    product.quantity = newQuantity;
-    await product.save();
+      // STOCK IN
+      if (movementType === "in") {
 
-    await StockHistory.create({
-      product: product._id,
-      movementType,
-      quantity: stockQuantity,
-      previousQuantity,
-      newQuantity,
-      reason: reason.trim(),
+        newQuantity = previousQuantity + stockQuantity;
+
+        // Generate Batch Number
+        const counter = await BatchCounter.findOneAndUpdate(
+          { _id: "inventoryBatch" },
+          { $inc: { sequence: 1 } },
+          {
+            new: true,
+            upsert: true,
+            setDefaultsOnInsert: true,
+            session,
+          }
+        );
+
+        const batchNumber = `BATCH-${String(counter.sequence).padStart(3, "0")}`;
+
+        // Create new Inventory Batch
+        await InventoryBatch.create(
+          [
+            {
+              batchNumber,
+              product: product._id,
+              quantityReceived: stockQuantity,
+              remainingQuantity: stockQuantity,
+              purchasePrice: Number(purchasePrice),
+            },
+          ],
+          { session }
+        );
+
+      }
+
+      // STOCK OUT
+      else {
+
+        if (previousQuantity < stockQuantity) {
+          const error = new Error("Insufficient stock available");
+          error.statusCode = 400;
+          throw error;
+        }
+
+        // Find available batches in FIFO order
+        const batches = await InventoryBatch.find({
+          product: product._id,
+          remainingQuantity: { $gt: 0 },
+        })
+          .sort({
+            receivedDate: 1,
+            createdAt: 1,
+            _id: 1,
+          })
+          .session(session);
+
+        const availableBatchQuantity = batches.reduce(
+          (total, batch) => total + batch.remainingQuantity,
+          0
+        );
+
+        if (availableBatchQuantity < stockQuantity) {
+          const error = new Error(
+            "Insufficient batch stock. Existing stock must be migrated into inventory batches first."
+          );
+          error.statusCode = 400;
+          throw error;
+        }
+
+        let remainingToIssue = stockQuantity;
+
+        // Consume oldest batches first
+        for (const batch of batches) {
+
+          if (remainingToIssue === 0) {
+            break;
+          }
+
+          const quantityToConsume = Math.min(
+            batch.remainingQuantity,
+            remainingToIssue
+          );
+
+          batch.remainingQuantity -= quantityToConsume;
+          remainingToIssue -= quantityToConsume;
+
+          await batch.save({ session });
+        }
+
+        newQuantity = previousQuantity - stockQuantity;
+      }
+
+      // Update Product quantity
+      product.quantity = newQuantity;
+      await product.save({ session });
+
+      updatedProduct = product;
+
+      // Create Stock History
+      await StockHistory.create(
+        [
+          {
+            product: product._id,
+            movementType,
+            quantity: stockQuantity,
+            previousQuantity,
+            newQuantity,
+            reason: reason.trim(),
+          },
+        ],
+        { session }
+      );
+
     });
 
     res.status(200).json({
       message: "Stock updated and history recorded successfully",
-      product,
+      product: updatedProduct,
     });
 
   } catch (error) {
-    res.status(500).json({
+
+    res.status(error.statusCode || 500).json({
       message: error.message,
     });
+
+  } finally {
+    await session.endSession();
   }
 };
 
