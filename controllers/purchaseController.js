@@ -247,12 +247,15 @@ if (status === "Cancelled") {
 
 const batchNumber = await generateBatchNumber(session);
 
+//InventoryBatch created through Purchase Management records their supplier id
+
 await InventoryBatch.create(
   [
     {
       batchNumber,
       product: product._id,
       purchase: purchase._id,
+      supplier: purchase.supplier,
       quantityReceived: item.quantity,
       remainingQuantity: item.quantity,
       purchasePrice: item.purchasePrice,

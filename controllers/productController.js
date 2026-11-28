@@ -4,6 +4,7 @@ import StockHistory from "../models/stockHistoryModel.js";
 
 import InventoryBatch from "../models/inventoryBatchModel.js";
 import BatchCounter from "../models/batchCounterModel.js";
+import Supplier from "../models/supplierModel.js";
 
 // Create Product
 // Create Product
@@ -211,13 +212,15 @@ export const updateStock = async (req, res) => {
   const session = await mongoose.startSession();
 
   try {
-    const {
+
+  const {
       productId,
       movementType,
       quantity,
       purchasePrice,
+      supplier,
       reason,
-    } = req.body;
+} = req.body;
 
     const stockQuantity = Number(quantity);
 
@@ -261,6 +264,18 @@ export const updateStock = async (req, res) => {
       });
     }
 
+    // Validate Supplier for Supplier Delivery
+// Validate Supplier for Supplier Delivery
+if (
+  movementType === "in" &&
+  reason === "Supplier delivery" &&
+  !supplier
+) {
+  return res.status(400).json({
+    message: "Please select a supplier for supplier delivery",
+  });
+}
+
     let updatedProduct;
 
     await session.withTransaction(async () => {
@@ -279,6 +294,16 @@ export const updateStock = async (req, res) => {
       // STOCK IN
       if (movementType === "in") {
 
+        if (reason === "Supplier delivery") {
+            const existingSupplier = await Supplier.findById(supplier).session(session);
+
+            if (!existingSupplier) {
+              const error = new Error("Selected supplier not found");
+              error.statusCode = 400;
+              throw error;
+            }
+}
+
         newQuantity = previousQuantity + stockQuantity;
 
         // Generate Batch Number
@@ -296,11 +321,14 @@ export const updateStock = async (req, res) => {
         const batchNumber = `BATCH-${String(counter.sequence).padStart(3, "0")}`;
 
         // Create new Inventory Batch
+
+        //The backend will now save the supplier reference in each new batch.
         await InventoryBatch.create(
           [
             {
               batchNumber,
               product: product._id,
+              supplier: reason === "Supplier delivery" ? supplier : null,
               quantityReceived: stockQuantity,
               remainingQuantity: stockQuantity,
               purchasePrice: Number(purchasePrice),

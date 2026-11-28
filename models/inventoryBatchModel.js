@@ -15,6 +15,12 @@ const inventoryBatchSchema = new mongoose.Schema(
       required: true,
     },
 
+    supplier: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Supplier",
+      default: null,
+},
+
     purchase: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Purchase",
