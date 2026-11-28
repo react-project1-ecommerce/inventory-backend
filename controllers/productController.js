@@ -32,7 +32,7 @@ export const createProduct = async (req, res) => {
       (purchasePrice === "" ||
         purchasePrice === undefined ||
         purchasePrice === null ||
-        Number(purchasePrice) < 0 ||
+        Number(purchasePrice) <= 0 ||
         !Number.isFinite(Number(purchasePrice)))
     ) {
       return res.status(400).json({
@@ -249,20 +249,25 @@ export const updateStock = async (req, res) => {
     }
 
     // Validate Purchase Price for Stock In
-    if (
-      movementType === "in" &&
-      (
-        purchasePrice === "" ||
-        purchasePrice === undefined ||
-        purchasePrice === null ||
-        !Number.isFinite(Number(purchasePrice)) ||
-        Number(purchasePrice) <= 0
-      )
-    ) {
-      return res.status(400).json({
-        message: "A valid purchase price greater than zero is required",
-      });
-    }
+// Validate Cost per Unit for Stock In
+if (
+  movementType === "in" &&
+  (
+    purchasePrice === "" ||
+    purchasePrice === undefined ||
+    purchasePrice === null ||
+    !Number.isFinite(Number(purchasePrice)) ||
+    Number(purchasePrice) < 0 ||
+    (
+      Number(purchasePrice) === 0 &&
+      reason !== "Donation / Free stock"
+    )
+  )
+) {
+  return res.status(400).json({
+    message: "Zero cost is allowed only for Donation / Free stock. Please enter a valid cost.",
+  });
+}
 
     // Validate Supplier for Supplier Delivery
 // Validate Supplier for Supplier Delivery
