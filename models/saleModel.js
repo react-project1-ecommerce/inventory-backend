@@ -34,6 +34,33 @@ const saleSchema = new mongoose.Schema(
           required: true,
           min: 0,
         },
+
+        costAllocations: [
+  {
+    batch: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "InventoryBatch",
+      required: true,
+    },
+
+    quantity: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+
+    purchasePrice: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+  },
+],  //Sale.products.costOfGoodsSold = total FIFO purchase cost of the quantity sold. 
+        costOfGoodsSold: {
+  type: Number,
+  required: true,
+  min: 0,
+},
       },
     ],
 

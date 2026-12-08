@@ -5,6 +5,7 @@ import Sale from "../models/saleModel.js";
 import Customer from "../models/customerModel.js";
 import Product from "../models/productModel.js";
 import StockHistory from "../models/stockHistoryModel.js";
+import InventoryBatch from "../models/inventoryBatchModel.js";
 
 // Create Sale – save sale, reduce stock and create stock history.
 
@@ -92,47 +93,99 @@ export const createSale = async (req, res) => {
       await session.withTransaction(async () => {
 
         // Reduce product stock.
-        for (const item of saleProducts) {
-          const product = await Product.findById(item.product).session(
-            session
-          );
+     // Reduce product stock using FIFO.
+for (const item of saleProducts) {
+  const product = await Product.findById(item.product).session(session);
 
-          if (!product) {
-            const error = new Error("Product not found");
-            error.statusCode = 404;
-            throw error;
-          }
+  if (!product) {
+    const error = new Error("Product not found");
+    error.statusCode = 404;
+    throw error;
+  }
 
-          if (product.quantity < item.quantity) {
-            const error = new Error(
-              `Insufficient stock for ${product.name}. Available stock: ${product.quantity}`
-            );
-            error.statusCode = 400;
-            throw error;
-          }
+  if (product.quantity < item.quantity) {
+    const error = new Error(
+      `Insufficient stock for ${product.name}. Available stock: ${product.quantity}`
+    );
+    error.statusCode = 400;
+    throw error;
+  }
 
-          const previousQuantity = product.quantity;
-          const newQuantity = previousQuantity - item.quantity;
+  // Find available batches, oldest first.
+  const batches = await InventoryBatch.find({
+    product: product._id,
+    remainingQuantity: { $gt: 0 },
+  })
+    .sort({ receivedDate: 1, createdAt: 1, _id: 1 })
+    .session(session);
 
-          product.quantity = newQuantity;
+  // Verify that batches contain enough stock.
+  const totalBatchStock = batches.reduce(
+    (total, batch) => total + batch.remainingQuantity,0
+  );
 
-          await product.save({ session });
+  if (totalBatchStock < item.quantity) {
+    const error = new Error(
+      `Insufficient batch stock for ${product.name}. Available batch stock: ${totalBatchStock}`
+    );
+    error.statusCode = 400;
+    throw error;
+  }
 
-          // Create Stock History.
-          await StockHistory.create(
-            [
-              {
-                product: product._id,
-                movementType: "out",
-                quantity: item.quantity,
-                previousQuantity,
-                newQuantity,
-                reason: "Customer sale",
-              },
-            ],
-            { session }
-          );
-        }
+  // FIFO cost allocation.
+  let remainingToSell = item.quantity;
+  let costOfGoodsSold = 0;
+  const costAllocations = [];
+
+  for (const batch of batches) {
+    if (remainingToSell === 0) break;
+
+    const quantityToConsume = Math.min(
+      remainingToSell,
+      batch.remainingQuantity
+    );
+
+    batch.remainingQuantity -= quantityToConsume;
+
+    await batch.save({ session });
+
+    costAllocations.push({
+      batch: batch._id,
+      quantity: quantityToConsume,
+      purchasePrice: batch.purchasePrice,
+    });
+
+    costOfGoodsSold += quantityToConsume * batch.purchasePrice;
+    remainingToSell -= quantityToConsume;
+  }
+
+  // Store FIFO cost details in the sale line.
+  item.costAllocations = costAllocations;
+  item.costOfGoodsSold = costOfGoodsSold;
+
+  // Update product stock.
+  const previousQuantity = product.quantity;
+  const newQuantity = previousQuantity - item.quantity;
+
+  product.quantity = newQuantity;
+
+  await product.save({ session });
+
+  // Create Stock History.
+  await StockHistory.create(
+    [
+      {
+        product: product._id,
+        movementType: "out",
+        quantity: item.quantity,
+        previousQuantity,
+        newQuantity,
+        reason: "Customer sale",
+      },
+    ],
+    { session }
+  );
+}
 
         // Save sale.
         const createdSales = await Sale.create(
