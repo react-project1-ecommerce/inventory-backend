@@ -241,3 +241,108 @@ export const getSales = async (req, res) => {
     });
   }
 };
+
+//Sales Report
+
+export const getSalesReport = async (req, res) => {
+  try {
+
+//The controller extracts:
+//- period = "quarterly"
+//- quarter = "1"
+//- year = "2026"
+//For a custom report, it will receive startDate and endDate instead.
+
+
+    const { period, month, quarter, year, startDate, endDate } = req.query;
+
+    if (!["monthly", "quarterly", "yearly", "custom"].includes(period)) {
+  return res.status(400).json({
+    message: "Invalid reporting period",
+  });
+}
+
+    let reportStartDate;
+    let reportEndDate;
+
+    if (period === "monthly") {
+        reportStartDate = new Date(Number(year), Number(month) - 1, 1);
+        reportEndDate = new Date(Number(year), Number(month), 1);
+      }
+      else if (period === "quarterly") {
+
+          const quarterStartMonth = (Number(quarter) - 1) * 3;
+
+          reportStartDate = new Date(Number(year),quarterStartMonth,1);
+
+          reportEndDate = new Date(Number(year),quarterStartMonth + 3,1);
+}
+      else if (period === "yearly") {
+
+        reportStartDate = new Date(Number(year), 0, 1);
+
+        reportEndDate = new Date(Number(year) + 1, 0, 1);
+      }
+      else if (period === "custom") {
+
+        reportStartDate = new Date(startDate);
+        reportEndDate = new Date(endDate);
+
+        reportEndDate.setDate(reportEndDate.getDate() + 1);
+      }
+
+    
+      if (
+  !reportStartDate ||
+  !reportEndDate ||
+  isNaN(reportStartDate.getTime()) ||
+  isNaN(reportEndDate.getTime()) ||
+  reportStartDate >= reportEndDate
+) {
+  return res.status(400).json({
+    message: "Invalid reporting date range",
+  });
+}
+
+    const sales = await Sale.find({
+      createdAt: {
+        $gte: reportStartDate,
+        $lt: reportEndDate,
+      },
+    });
+
+    let totalRevenue = 0;
+  let totalCOGS = 0;
+
+  for (const sale of sales) {
+    totalRevenue += sale.totalAmount;
+
+    for (const item of sale.products) {
+      totalCOGS += item.costOfGoodsSold ?? 0;
+    }
+  }
+
+  const grossProfit = totalRevenue - totalCOGS;
+
+  const grossProfitMargin =
+  totalRevenue > 0
+    ? (grossProfit / totalRevenue) * 100
+    : 0;
+
+
+    res.status(200).json({
+        period,
+        totalSales: sales.length,
+        totalRevenue,
+        totalCOGS,
+        grossProfit,
+        grossProfitMargin,
+});
+}
+
+ catch (error) {
+    res.status(500).json({
+      message: error.message,
+    });
+  }
+  };
