@@ -326,7 +326,7 @@ export const getSalesReport = async (req, res) => {
 
   const grossProfitMargin =
   totalRevenue > 0
-    ? (grossProfit / totalRevenue) * 100
+    ? Number(((grossProfit / totalRevenue) * 100).toFixed(2))
     : 0;
 
 
