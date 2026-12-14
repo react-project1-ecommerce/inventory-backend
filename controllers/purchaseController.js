@@ -304,3 +304,166 @@ await InventoryBatch.create(
     });
   }
 };
+
+
+
+export const getPurchaseReport = async (req, res) => {
+  try {
+    const { period, month, quarter, year, startDate, endDate } = req.query;
+
+    let start;
+    let end;
+
+    // Monthly Report
+    if (period === "monthly") {
+      const selectedMonth = Number(month);
+      const selectedYear = Number(year);
+
+      if (
+        !Number.isInteger(selectedMonth) ||
+        selectedMonth < 1 ||
+        selectedMonth > 12 ||
+        !Number.isInteger(selectedYear) ||
+        selectedYear < 1
+      ) {
+        return res.status(400).json({
+          message: "Invalid month or year",
+        });
+      }
+
+      start = new Date(Date.UTC(selectedYear, selectedMonth - 1, 1));
+      end = new Date(Date.UTC(selectedYear, selectedMonth, 1));
+    }
+
+    // Quarterly Report
+    else if (period === "quarterly") {
+      const selectedQuarter = Number(quarter);
+      const selectedYear = Number(year);
+
+      if (
+        !Number.isInteger(selectedQuarter) ||
+        selectedQuarter < 1 ||
+        selectedQuarter > 4 ||
+        !Number.isInteger(selectedYear) ||
+        selectedYear < 1
+      ) {
+        return res.status(400).json({
+          message: "Invalid quarter or year",
+        });
+      }
+
+      const startMonth = (selectedQuarter - 1) * 3;
+
+      start = new Date(Date.UTC(selectedYear, startMonth, 1));
+      end = new Date(Date.UTC(selectedYear, startMonth + 3, 1));
+    }
+
+    // Yearly Report
+    else if (period === "yearly") {
+      const selectedYear = Number(year);
+
+      if (
+        !Number.isInteger(selectedYear) ||
+        selectedYear < 1
+      ) {
+        return res.status(400).json({
+          message: "Invalid year",
+        });
+      }
+
+      start = new Date(Date.UTC(selectedYear, 0, 1));
+      end = new Date(Date.UTC(selectedYear + 1, 0, 1));
+    }
+
+    // Custom Date Range Report
+    else if (period === "custom") {
+      const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+      if (
+        !datePattern.test(startDate || "") ||
+        !datePattern.test(endDate || "")
+      ) {
+        return res.status(400).json({
+          message: "Valid start date and end date are required",
+        });
+      }
+
+      start = new Date(`${startDate}T00:00:00.000Z`);
+      end = new Date(`${endDate}T00:00:00.000Z`);
+
+      if (
+        !Number.isFinite(start.getTime()) ||
+        !Number.isFinite(end.getTime()) ||
+        start.toISOString().slice(0, 10) !== startDate ||
+        end.toISOString().slice(0, 10) !== endDate ||
+        start > end
+      ) {
+        return res.status(400).json({
+          message: "Invalid date range",
+        });
+      }
+
+      // Include the entire selected end date
+      end.setUTCDate(end.getUTCDate() + 1);
+    }
+
+    else {
+      return res.status(400).json({
+        message: "Invalid reporting period",
+      });
+    }
+
+    // Retrieve purchases within the selected date range
+    const purchases = await Purchase.find({
+      purchaseDate: {
+        $gte: start,
+        $lt: end,
+      },
+    }).select("status totalAmount");
+
+    // Initialize report figures
+    const report = {
+      totalPurchases: 0,
+      totalPurchaseValue: 0,
+
+      receivedPurchases: 0,
+      receivedPurchaseValue: 0,
+
+      pendingPurchases: 0,
+      pendingPurchaseValue: 0,
+
+      cancelledPurchases: 0,
+      cancelledPurchaseValue: 0,
+    };
+
+    // Calculate totals
+    purchases.forEach((purchase) => {
+      const amount = Number(purchase.totalAmount) || 0;
+
+      report.totalPurchases++;
+      report.totalPurchaseValue += amount;
+
+      if (purchase.status === "Received") {
+        report.receivedPurchases++;
+        report.receivedPurchaseValue += amount;
+      }
+
+      else if (purchase.status === "Pending") {
+        report.pendingPurchases++;
+        report.pendingPurchaseValue += amount;
+      }
+
+      else if (purchase.status === "Cancelled") {
+        report.cancelledPurchases++;
+        report.cancelledPurchaseValue += amount;
+      }
+    });
+
+    res.status(200).json(report);
+
+  } catch (error) {
+    res.status(500).json({
+      message: error.message,
+    });
+  }
+};
