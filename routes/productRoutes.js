@@ -8,6 +8,7 @@ import {
   deleteProduct,
   updateStock,
   getStockHistory,
+  getStockReport,
 } from "../controllers/productController.js";
 
 import { authMiddleware } from "../middleware/authMiddleware.js";
@@ -37,5 +38,7 @@ router.get("/:id", getProductById);
 router.put("/:id", updateProduct);
 
 router.delete("/:id", deleteProduct);
+
+router.get("/stock-reports", getStockReport);
 
 export default router;

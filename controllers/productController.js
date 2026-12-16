@@ -458,3 +458,93 @@ export const getStockHistory = async (req, res) => {
     
   }
 };
+
+
+// Generate Stock Report
+export const getStockReport = async (req, res) => {
+
+  try {
+    const { period, month, quarter, year, startDate, endDate } = req.query;
+
+    let dateFilter = {};
+
+    if (period === "monthly") {
+        const start = new Date(Date.UTC(year, month - 1, 1));
+        const end = new Date(Date.UTC(year, month, 1));
+
+        dateFilter = {
+          createdAt: {
+            $gte: start,
+            $lt: end,
+          },
+        };
+}
+else if (period === "quarterly") {
+  const startMonth = (quarter - 1) * 3;
+
+  const start = new Date(Date.UTC(year, startMonth, 1));
+  const end = new Date(Date.UTC(year, startMonth + 3, 1));
+
+  dateFilter = {
+    createdAt: {
+      $gte: start,
+      $lt: end,
+    },
+  };
+}
+else if (period === "yearly") {
+  const start = new Date(Date.UTC(year, 0, 1));
+  const end = new Date(Date.UTC(Number(year) + 1, 0, 1));
+
+  dateFilter = {
+    createdAt: {
+      $gte: start,
+      $lt: end,
+    },
+  };
+}
+else if (period === "custom") {
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+
+  end.setUTCDate(end.getUTCDate() + 1);
+
+  dateFilter = {
+    createdAt: {
+      $gte: start,
+      $lt: end,
+    },
+  };
+}
+
+
+const history = await StockHistory.find(dateFilter)
+  .populate("product", "name sku")
+  .sort({ createdAt: -1 });
+
+const totalStockIn = history
+  .filter((item) => item.movementType === "in")
+  .reduce((total, item) => total + item.quantity, 0);
+
+const totalStockOut = history
+  .filter((item) => item.movementType === "out")
+  .reduce((total, item) => total + item.quantity, 0);
+
+  const netStockMovement = totalStockIn - totalStockOut;
+
+  res.status(200).json({
+  totalStockIn,
+  totalStockOut,
+  netStockMovement,
+  totalMovements: history.length,
+  history,
+});
+
+  } catch (error)
+
+  {
+    res.status(500).json({
+      message: error.message,
+    });
+  }
+};
