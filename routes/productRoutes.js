@@ -31,6 +31,8 @@ router.post("/stock", updateStock);
 
 router.get("/stock-history", getStockHistory);
 
+router.get("/stock-reports", getStockReport);  
+
 router.get("/", getProducts);
 
 router.get("/:id", getProductById);
@@ -38,7 +40,5 @@ router.get("/:id", getProductById);
 router.put("/:id", updateProduct);
 
 router.delete("/:id", deleteProduct);
-
-router.get("/stock-reports", getStockReport);
 
 export default router;
